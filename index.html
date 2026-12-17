@@ -252,18 +252,30 @@ function adminCard(d) {
     btns.append(b);
   };
   btns.append(answerButton(q));
-  button('採用', q.status === 'ok', {status: 'ok'});
-  button('不採用', q.status === 'no', {status: 'no'});
-  if (q.used) button('出題済み→未出題に戻す', false, {used: false});
+  if (q.used) button('未出題に戻す', false, {used: false});
+  else {
+    button('採用', false, {status: 'ok'});
+    button('不採用', false, {status: 'no'});
+  }
   card.append(el('b', '', q.name + 'さんの問題'), render(q), btns);
   return card;
 }
+let usedTab = false;
 async function showList() {
   try {
     const snap = await getDocs(query(collection(db, 'quizzes'), orderBy('at', 'desc')));
-    const docs = snap.docs.filter(d => d.data().status !== 'no');
-    if (!docs.length) return note('list', '表示する応募はありません。');
-    $('list').replaceChildren(...docs.map(adminCard));
+    const docs = snap.docs.filter(d => {
+      const q = d.data();
+      return usedTab ? q.used : !q.used && !q.status;
+    });
+    const tabs = el('div', 'card seg');
+    for (const [text, value] of [['未確認', false], ['出題済み', true]]) {
+      const b = el('button', usedTab === value ? 'on' : '', text);
+      b.onclick = () => { usedTab = value; showList(); };
+      tabs.append(b);
+    }
+    const empty = usedTab ? '出題済みの問題はありません。' : '未確認の応募はありません。';
+    $('list').replaceChildren(tabs, ...(docs.length ? docs.map(adminCard) : [el('div', 'card', empty)]));
   } catch (e) {
     note('list', '一覧を読み込めませんでした。');
   }
@@ -280,9 +292,11 @@ function showStart() {
       await updateDoc(d.ref, {used: true});
       const shownCard = el('div', 'card');
       const view = render(q), ans = answerButton(q);
-      if (q.type === 'maru') ans.onclick = () => {
-        const chars = [...q.answer];
-        view.querySelectorAll('.maru').forEach((c, i) => c.replaceChildren(el('span', '', chars[i])));
+      ans.onclick = () => {
+        if (q.type === 'maru') {
+          const chars = [...q.answer];
+          view.querySelectorAll('.maru').forEach((c, i) => c.replaceChildren(el('span', '', chars[i])));
+        } else view.textContent = q.answer;
         ans.disabled = true;
       };
       shownCard.append(el('b', '', q.name + 'さんの問題'), view, ans);
