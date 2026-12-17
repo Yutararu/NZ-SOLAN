@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>帰りの会クイズ</title>
+<meta name="claude:search" content="帰りの会で出すクイズを作って名前つきで応募するページ。○と矢印の言葉パズルと、答えを文字の種類に置き換えた文字種の問題が作れる。">
+<style>
+:root{--bg:#eef2fb;--card:#fff;--ink:#17213d;--line:#c5cde3;--accent:#3550d6;--on:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111627;--card:#1b2238;--ink:#eef1fb;--line:#3a4566;--accent:#9db0ff;--on:#111627;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111627;--card:#1b2238;--ink:#eef1fb;--line:#3a4566;--accent:#9db0ff;--on:#111627;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--ink);font:16px/1.7 "Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:640px;margin:auto}
+main.wide{max-width:800px}
+h1{font-size:1.8rem;margin:0 0 16px;text-align:center}
+.card{background:var(--card);border-radius:16px;padding:20px;margin-bottom:16px}
+label,.label{display:block;font-weight:bold;margin:18px 0 6px}
+label:first-child{margin-top:0}
+input,select{font:inherit;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:10px;padding:10px 12px}
+input{width:100%}
+button{font:inherit;font-weight:bold;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:10px;padding:10px 16px;cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg .on,#send{background:var(--accent);border-color:var(--accent);color:var(--on)}
+#send{width:100%;padding:14px;font-size:1.1rem}
+.row{border:2px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.range{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.range b{color:var(--accent)}
+.range button{margin-left:auto;padding:4px 10px}
+#msg{text-align:center;font-weight:bold}
+.scroll{overflow-x:auto;margin:12px 0}
+.puzzle{display:grid;gap:8px 4px;text-align:center}
+.puzzle>div{min-width:0}
+.arrow{display:flex;align-items:center}
+.arrow:before{content:"";flex:1;height:8px;background:var(--ink)}
+.arrow:after{content:"";border-left:18px solid var(--ink);border-block:13px solid transparent}
+.maru{aspect-ratio:1;border:2px solid var(--ink);border-radius:50%}
+.moji{font-size:clamp(2rem,8vw,3.5rem);text-align:center;padding:20px 0;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>帰りの会クイズ</h1>
+<div id="make">
+<div class="card">
+  <label for="name">名前</label><input id="name" maxlength="30">
+  <span class="label">問題の種類</span>
+  <div class="seg"><button id="tMaru" class="on">○と矢印</button><button id="tMoji">文字種</button></div>
+</div>
+<div class="card" id="fMaru">
+  <label for="ans">答え（ひらがな）</label><input id="ans" maxlength="15">
+  <label for="hint">全体のヒント</label><input id="hint" maxlength="40">
+  <span class="label">下の矢印</span>
+  <div id="parts"></div>
+  <button id="add">＋ 矢印を追加</button>
+</div>
+<div class="card" id="fMoji" hidden>
+  <label for="word">答え</label><input id="word" maxlength="30">
+  <p>ひらがなは「あ」、カタカナは「ア」、漢字は「漢」、英語は「A」か「a」に変わります。記号などはそのままです。</p>
+</div>
+<button id="send">応募する</button>
+<p id="msg" role="status"></p>
+</div>
+<div id="list" hidden></div>
+</main>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import { getFirestore, collection, addDoc, getDocs, query, orderBy } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBjmPY1tLBKQPwsySvN1UKdoIzsT-0g86A",
+  authDomain: "nz-solan.firebaseapp.com",
+  projectId: "nz-solan",
+  storageBucket: "nz-solan.firebasestorage.app",
+  messagingSenderId: "177546137173",
+  appId: "1:177546137173:web:f883a95b673c32458b4edc"
+};
+
+const $ = id => document.getElementById(id);
+let type = 'maru', db = null;
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const toMoji = w => w.normalize('NFC')
+  .replace(/\p{Script=Hiragana}/gu, 'あ').replace(/\p{Script=Katakana}/gu, 'ア')
+  .replace(/\p{Script=Han}/gu, '漢').replace(/[A-ZＡ-Ｚ]/g, 'A').replace(/[a-zａ-ｚ]/g, 'a');
+
+function addPart() {
+  const row = el('div', 'row'), range = el('div', 'range');
+  const from = el('select'), to = el('select'), word = el('b'), hint = el('input'), del = el('button', '', '消す');
+  hint.placeholder = 'この言葉のヒント';
+  hint.maxLength = 30;
+  from.setAttribute('aria-label', '始まりの文字');
+  to.setAttribute('aria-label', '終わりの文字');
+  del.onclick = () => { row.remove(); };
+  range.append(from, '文字目から', to, '文字目', word, del);
+  row.append(range, hint);
+  $('parts').append(row);
+  update();
+}
+function fill(select, n) {
+  const old = Number(select.value) || 1;
+  select.replaceChildren(...Array.from({length: n}, (_, i) => new Option(i + 1, i + 1)));
+  select.value = Math.min(old, n);
+}
+function update() {
+  const chars = [...$('ans').value.trim()];
+  return [...$('parts').children].map(row => {
+    const [from, to] = row.querySelectorAll('select');
+    fill(from, chars.length || 1);
+    fill(to, chars.length || 1);
+    const p = {from: +from.value, to: +to.value, hint: row.querySelector('input').value.trim()};
+    p.word = chars.slice(p.from - 1, p.to).join('');
+    row.querySelector('b').textContent = p.word ? '「' + p.word + '」' : '';
+    return p;
+  });
+}
+function setType(t) {
+  type = t;
+  $('fMaru').hidden = t !== 'maru';
+  $('fMoji').hidden = t !== 'moji';
+  $('tMaru').className = t === 'maru' ? 'on' : '';
+  $('tMoji').className = t === 'moji' ? 'on' : '';
+}
+async function send() {
+  const say = t => { $('msg').textContent = t; };
+  const q = {type, name: $('name').value.trim(), answer: $(type === 'maru' ? 'ans' : 'word').value.trim()};
+  if (!q.name || !q.answer) return say('名前と答えを入れてください。');
+  if (type === 'maru') {
+    q.hint = $('hint').value.trim();
+    q.length = [...q.answer].length;
+    q.parts = update();
+    if (!q.hint || q.parts.some(p => p.to < p.from || !p.hint)) return say('ヒントと矢印の範囲を確かめてください。');
+  } else q.question = toMoji(q.answer);
+  if (!db) return say('この画面では応募を保存できません。');
+  $('send').disabled = true;
+  say('送っています…');
+  try {
+    q.at = Date.now();
+    await addDoc(collection(db, 'quizzes'), q);
+    say('応募しました。');
+    for (const id of ['name', 'ans', 'hint', 'word']) $(id).value = '';
+    $('parts').replaceChildren();
+    addPart();
+  } catch (e) {
+    say('送れませんでした。もう一度ためしてください。');
+  }
+  $('send').disabled = false;
+}
+function render(q) {
+  if (q.type !== 'maru') return el('div', 'moji', q.question);
+  const wrap = el('div', 'scroll'), g = el('div', 'puzzle'), n = q.length;
+  g.style.gridTemplateColumns = 'repeat(' + n + ',1fr)';
+  g.style.minWidth = n * 36 + 'px';
+  const put = (e, col, row) => { e.style.gridColumn = col; e.style.gridRow = row; g.append(e); };
+  put(el('div', '', q.hint), '1 / -1', 1);
+  put(el('div', 'arrow'), '1 / -1', 2);
+  for (let i = 0; i < n; i++) put(el('div', 'maru'), i + 1, 3);
+  q.parts.forEach(p => {
+    const col = p.from + ' / ' + (p.to + 1);
+    put(el('div', 'arrow'), col, 4);
+    put(el('div', '', p.hint), col, 5);
+  });
+  wrap.append(g);
+  return wrap;
+}
+async function route() {
+  const admin = location.hash === '#admin';
+  $('make').hidden = admin;
+  $('list').hidden = !admin;
+  document.querySelector('main').className = admin ? 'wide' : '';
+  if (!admin) return;
+  const note = t => $('list').replaceChildren(el('div', 'card', t));
+  if (!db) return note('Firebaseの設定を確認してください。');
+  note('読み込み中…');
+  try {
+    const snap = await getDocs(query(collection(db, 'quizzes'), orderBy('at', 'desc')));
+    const rows = snap.docs.map(d => d.data());
+    if (!rows.length) return note('まだ応募はありません。');
+    $('list').replaceChildren(...rows.map(q => {
+      const card = el('div', 'card'), ans = el('button', '', '答えを見る');
+      ans.onclick = () => { ans.textContent = '答え：' + q.answer; };
+      card.append(el('b', '', q.name + 'さんの問題'), render(q), ans);
+      return card;
+    }));
+  } catch (e) {
+    note('一覧を読み込めませんでした。');
+  }
+}
+$('tMaru').onclick = () => setType('maru');
+$('tMoji').onclick = () => setType('moji');
+$('add').onclick = addPart;
+$('send').onclick = send;
+$('make').addEventListener('input', update);
+window.addEventListener('hashchange', route);
+try {
+  db = getFirestore(initializeApp(firebaseConfig));
+} catch (e) {
+  console.error(e);
+}
+addPart();
+route();
+</script>
+</body>
+</html>
