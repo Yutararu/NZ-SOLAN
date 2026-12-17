@@ -113,21 +113,38 @@ const toMoji = w => w.normalize('NFC')
 
 let parts = [];
 const shown = n => parts.filter(p => p.to <= n);
-const free = (from, to, n, self) => !shown(n).some(p => p !== self && from <= p.to && to >= p.from);
+const hits = (a, b) => a.from <= b.to && a.to >= b.from;
+// base は丸より上にある固定の行数。上の段は丸に近い順に積む
+function layout(list, base) {
+  const lanes = {true: [], false: []};
+  const lane = list.map(p => {
+    const side = lanes[!!p.top];
+    let i = side.findIndex(l => !l.some(o => hits(o, p)));
+    if (i < 0) i = side.push([]) - 1;
+    side[i].push(p);
+    return i;
+  });
+  const circle = base + lanes.true.length * 2 + 1;
+  return {circle, rows: list.map((p, k) => {
+    const arrow = p.top ? circle - 1 - lane[k] * 2 : circle + 1 + lane[k] * 2;
+    return {arrow, hint: p.top ? arrow - 1 : arrow + 1};
+  })};
+}
 function draw() {
   const chars = [...$('ans').value.trim()], n = chars.length, cols = n || 5, g = $('stage');
   g.replaceChildren();
   g.style.gridTemplateColumns = 'repeat(' + cols + ',1fr)';
   g.style.minWidth = cols * 48 + 'px';
   const put = (e, col, row) => { e.style.gridColumn = col; e.style.gridRow = row; g.append(e); };
+  const list = shown(n), at = layout(list, 1);
   put(el('div', 'arrow'), '1 / -1', 1);
   for (let i = 1; i <= cols; i++) {
     const c = el('button', 'maru');
     c.append(el('span', '', chars[i - 1] || ''));
     c.onclick = () => $('ans').focus();
-    put(c, i, 2);
+    put(c, i, at.circle);
   }
-  shown(n).forEach(p => {
+  list.forEach((p, k) => {
     const arrow = el('div', 'arrow drag' + (p.rev ? ' rev' : '')), hint = el('textarea'), del = el('button', 'del', '✕'), flip = el('button', 'flip', '⇄');
     flip.setAttribute('aria-label', '矢印の向きを変える');
     flip.onclick = () => { p.rev = !p.rev; draw(); };
@@ -159,28 +176,34 @@ function draw() {
           from = a + d;
           to = b + d;
         }
-        if (free(from, to, n, p)) { p.from = from; p.to = to; place(); }
+        p.from = from;
+        p.to = to;
+        place();
       };
-      arrow.onpointerup = arrow.onpointercancel = () => { arrow.onpointermove = null; };
+      // 指を離した位置が丸より上なら上側に、下なら下側に置く
+      arrow.onpointerup = u => {
+        const r = g.querySelector('.maru').getBoundingClientRect();
+        if (u.clientY < r.top) p.top = true;
+        else if (u.clientY > r.bottom) p.top = false;
+        draw();
+      };
+      arrow.onpointercancel = () => draw();
     };
-    put(arrow, 'auto', 3);
-    put(hint, 'auto', 4);
+    put(arrow, 'auto', at.rows[k].arrow);
+    put(hint, 'auto', at.rows[k].hint);
     place();
   });
-  $('guide').textContent = shown(n).length ? '矢印はドラッグで移動、両端の○を引っぱると長さ、⇄で向きが変わります。' : '';
+  $('guide').textContent = shown(n).length ? '矢印はドラッグで移動（丸の上にも置けます）、両端の○で長さ、⇄で向きが変わります。' : '';
 }
 function addArrow() {
   const n = [...$('ans').value.trim()].length;
   if (!n) { $('guide').textContent = '先に答えを入力してください。'; return; }
-  for (const len of [2, 1]) {
-    for (let from = 1; from + len - 1 <= n; from++) {
-      if (free(from, from + len - 1, n)) {
-        parts = shown(n).concat({from, to: from + len - 1, hint: ''});
-        return draw();
-      }
-    }
-  }
-  $('guide').textContent = '矢印を置く場所がありません。';
+  const len = Math.min(2, n);
+  let from = 1;
+  while (from + len - 1 <= n && shown(n).some(p => hits(p, {from, to: from + len - 1}))) from++;
+  if (from + len - 1 > n) from = 1;
+  parts = shown(n).concat({from, to: from + len - 1, hint: ''});
+  draw();
 }
 function drawMoji() {
   $('mojiView').textContent = toMoji($('word').value.trim()) || 'タップして答えを入力';
@@ -200,7 +223,7 @@ async function send() {
     q.hint = $('hint').value.trim();
     const chars = [...q.answer];
     q.length = [...q.answer].length;
-    q.parts = parts.filter(p => p.to <= q.length).map(p => ({from: p.from, to: p.to, hint: p.hint.trim(), rev: !!p.rev, word: (p.rev ? chars.slice(p.from - 1, p.to).reverse() : chars.slice(p.from - 1, p.to)).join('')}));
+    q.parts = parts.filter(p => p.to <= q.length).map(p => ({from: p.from, to: p.to, hint: p.hint.trim(), rev: !!p.rev, top: !!p.top, word: (p.rev ? chars.slice(p.from - 1, p.to).reverse() : chars.slice(p.from - 1, p.to)).join('')}));
     if (!q.hint || q.parts.some(p => !p.hint)) return say('ヒントをすべて入れてください。');
   } else q.question = toMoji(q.answer);
   if (!db) return say('この画面では応募を保存できません。');
@@ -225,13 +248,14 @@ function render(q) {
   g.style.gridTemplateColumns = 'repeat(' + n + ',1fr)';
   g.style.minWidth = n * 36 + 'px';
   const put = (e, col, row) => { e.style.gridColumn = col; e.style.gridRow = row; g.append(e); };
+  const at = layout(q.parts, 2);
   put(el('div', '', q.hint), '1 / -1', 1);
   put(el('div', 'arrow'), '1 / -1', 2);
-  for (let i = 0; i < n; i++) put(el('div', 'maru'), i + 1, 3);
-  q.parts.forEach(p => {
+  for (let i = 0; i < n; i++) put(el('div', 'maru'), i + 1, at.circle);
+  q.parts.forEach((p, k) => {
     const col = p.from + ' / ' + (p.to + 1);
-    put(el('div', p.rev ? 'arrow rev' : 'arrow'), col, 4);
-    put(el('div', '', p.hint), col, 5);
+    put(el('div', p.rev ? 'arrow rev' : 'arrow'), col, at.rows[k].arrow);
+    put(el('div', '', p.hint), col, at.rows[k].hint);
   });
   wrap.append(g);
   return wrap;
