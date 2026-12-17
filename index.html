@@ -51,6 +51,8 @@ button.moji{display:block;width:100%;margin-top:12px;min-height:120px;border-sty
 .drag button{position:absolute;top:-20px;left:50%;transform:translateX(-50%);padding:0 7px;font-size:.8rem}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .btns .on{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.maru{container-type:inline-size;display:flex;align-items:center;justify-content:center}
+.maru span{font-size:62cqi;line-height:1;font-weight:bold}
 </style>
 </head>
 <body>
@@ -116,7 +118,8 @@ function draw() {
   const put = (e, col, row) => { e.style.gridColumn = col; e.style.gridRow = row; g.append(e); };
   put(el('div', 'arrow'), '1 / -1', 1);
   for (let i = 1; i <= cols; i++) {
-    const c = el('button', 'maru', chars[i - 1] || '');
+    const c = el('button', 'maru');
+    c.append(el('span', '', chars[i - 1] || ''));
     c.onclick = () => $('ans').focus();
     put(c, i, 2);
   }
@@ -258,8 +261,9 @@ function adminCard(d) {
 async function showList() {
   try {
     const snap = await getDocs(query(collection(db, 'quizzes'), orderBy('at', 'desc')));
-    if (snap.empty) return note('list', 'まだ応募はありません。');
-    $('list').replaceChildren(...snap.docs.map(adminCard));
+    const docs = snap.docs.filter(d => d.data().status !== 'no');
+    if (!docs.length) return note('list', '表示する応募はありません。');
+    $('list').replaceChildren(...docs.map(adminCard));
   } catch (e) {
     note('list', '一覧を読み込めませんでした。');
   }
@@ -275,7 +279,13 @@ function showStart() {
       const d = rest[Math.floor(Math.random() * rest.length)], q = d.data();
       await updateDoc(d.ref, {used: true});
       const shownCard = el('div', 'card');
-      shownCard.append(el('b', '', q.name + 'さんの問題'), render(q), answerButton(q));
+      const view = render(q), ans = answerButton(q);
+      if (q.type === 'maru') ans.onclick = () => {
+        const chars = [...q.answer];
+        view.querySelectorAll('.maru').forEach((c, i) => c.replaceChildren(el('span', '', chars[i])));
+        ans.disabled = true;
+      };
+      shownCard.append(el('b', '', q.name + 'さんの問題'), view, ans);
       $('quiz').replaceChildren(shownCard);
     } catch (e) {
       note('quiz', '問題を出せませんでした。通信とルールを確認してください。');
