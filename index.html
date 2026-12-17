@@ -38,6 +38,19 @@ button{font:inherit;font-weight:bold;color:var(--ink);background:var(--card);bor
 .arrow:after{content:"";border-left:18px solid var(--ink);border-block:13px solid transparent}
 .maru{aspect-ratio:1;border:2px solid var(--ink);border-radius:50%}
 .moji{font-size:clamp(2rem,8vw,3.5rem);text-align:center;padding:20px 0;overflow-wrap:anywhere}
+textarea{font:inherit;color:inherit;background:transparent;border:2px dashed var(--line);border-radius:8px;width:100%;text-align:center;resize:none;padding:4px}
+button.maru{padding:0;width:100%;border-color:var(--ink);border-radius:50%;background:transparent;font-size:1.1rem}
+button.maru.start{background:var(--accent);color:var(--on)}
+button.arrow{border:0;background:none;padding:0;min-height:44px;position:relative}
+button.arrow span{position:absolute;top:-4px;left:2px;font-size:.9rem;color:var(--accent)}
+button.moji{display:block;width:100%;margin-top:12px;min-height:120px;border-style:dashed}
+.guide{margin:8px 0;color:var(--accent);font-weight:bold}
+.drag{position:relative;min-height:44px;margin-top:22px;touch-action:none;cursor:grab}
+.drag i{position:absolute;top:50%;width:18px;height:18px;margin-top:-9px;border-radius:50%;background:var(--card);border:3px solid var(--accent);cursor:ew-resize}
+.drag .l{left:0}.drag .r{right:0}
+.drag button{position:absolute;top:-20px;left:50%;transform:translateX(-50%);padding:0 7px;font-size:.8rem}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.btns .on{background:var(--accent);border-color:var(--accent);color:var(--on)}
 </style>
 </head>
 <body>
@@ -50,24 +63,26 @@ button{font:inherit;font-weight:bold;color:var(--ink);background:var(--card);bor
   <div class="seg"><button id="tMaru" class="on">○と矢印</button><button id="tMoji">文字種</button></div>
 </div>
 <div class="card" id="fMaru">
-  <label for="ans">答え（ひらがな）</label><input id="ans" maxlength="15">
-  <label for="hint">全体のヒント</label><input id="hint" maxlength="40">
-  <span class="label">下の矢印</span>
-  <div id="parts"></div>
-  <button id="add">＋ 矢印を追加</button>
+  <label for="ans">① 答えをひらがなで入力</label><input id="ans" maxlength="15">
+  <p><button id="addArrow">＋ 矢印を追加</button></p>
+  <p id="guide" class="guide" role="status"></p>
+  <textarea id="hint" rows="2" maxlength="40" placeholder="ここをタップしてヒントを書く" aria-label="ヒント"></textarea>
+  <div class="scroll"><div id="stage" class="puzzle"></div></div>
 </div>
 <div class="card" id="fMoji" hidden>
-  <label for="word">答え</label><input id="word" maxlength="30">
+  <label for="word">答えを入力</label><input id="word" maxlength="30">
+  <button id="mojiView" class="moji" aria-label="プレビュー。タップして答えを編集"></button>
   <p>ひらがなは「あ」、カタカナは「ア」、漢字は「漢」、英語は「A」か「a」に変わります。記号などはそのままです。</p>
 </div>
 <button id="send">応募する</button>
 <p id="msg" role="status"></p>
 </div>
 <div id="list" hidden></div>
+<div id="quiz" hidden></div>
 </main>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
-import { getFirestore, collection, addDoc, getDocs, query, orderBy } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import { getFirestore, collection, addDoc, getDocs, updateDoc, query, orderBy, where } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyBjmPY1tLBKQPwsySvN1UKdoIzsT-0g86A",
@@ -90,35 +105,76 @@ const toMoji = w => w.normalize('NFC')
   .replace(/\p{Script=Hiragana}/gu, 'あ').replace(/\p{Script=Katakana}/gu, 'ア')
   .replace(/\p{Script=Han}/gu, '漢').replace(/[A-ZＡ-Ｚ]/g, 'A').replace(/[a-zａ-ｚ]/g, 'a');
 
-function addPart() {
-  const row = el('div', 'row'), range = el('div', 'range');
-  const from = el('select'), to = el('select'), word = el('b'), hint = el('input'), del = el('button', '', '消す');
-  hint.placeholder = 'この言葉のヒント';
-  hint.maxLength = 30;
-  from.setAttribute('aria-label', '始まりの文字');
-  to.setAttribute('aria-label', '終わりの文字');
-  del.onclick = () => { row.remove(); };
-  range.append(from, '文字目から', to, '文字目', word, del);
-  row.append(range, hint);
-  $('parts').append(row);
-  update();
-}
-function fill(select, n) {
-  const old = Number(select.value) || 1;
-  select.replaceChildren(...Array.from({length: n}, (_, i) => new Option(i + 1, i + 1)));
-  select.value = Math.min(old, n);
-}
-function update() {
-  const chars = [...$('ans').value.trim()];
-  return [...$('parts').children].map(row => {
-    const [from, to] = row.querySelectorAll('select');
-    fill(from, chars.length || 1);
-    fill(to, chars.length || 1);
-    const p = {from: +from.value, to: +to.value, hint: row.querySelector('input').value.trim()};
-    p.word = chars.slice(p.from - 1, p.to).join('');
-    row.querySelector('b').textContent = p.word ? '「' + p.word + '」' : '';
-    return p;
+let parts = [];
+const shown = n => parts.filter(p => p.to <= n);
+const free = (from, to, n, self) => !shown(n).some(p => p !== self && from <= p.to && to >= p.from);
+function draw() {
+  const chars = [...$('ans').value.trim()], n = chars.length, cols = n || 5, g = $('stage');
+  g.replaceChildren();
+  g.style.gridTemplateColumns = 'repeat(' + cols + ',1fr)';
+  g.style.minWidth = cols * 48 + 'px';
+  const put = (e, col, row) => { e.style.gridColumn = col; e.style.gridRow = row; g.append(e); };
+  put(el('div', 'arrow'), '1 / -1', 1);
+  for (let i = 1; i <= cols; i++) {
+    const c = el('button', 'maru', chars[i - 1] || '');
+    c.onclick = () => $('ans').focus();
+    put(c, i, 2);
+  }
+  shown(n).forEach(p => {
+    const arrow = el('div', 'arrow drag'), hint = el('textarea'), del = el('button', '', '✕');
+    del.setAttribute('aria-label', 'この矢印を消す');
+    del.onclick = () => { parts.splice(parts.indexOf(p), 1); draw(); };
+    arrow.append(el('i', 'l'), el('i', 'r'), del);
+    hint.rows = 3;
+    hint.maxLength = 30;
+    hint.value = p.hint;
+    hint.placeholder = 'ヒント';
+    hint.oninput = () => { p.hint = hint.value; };
+    const place = () => { arrow.style.gridColumn = hint.style.gridColumn = p.from + ' / ' + (p.to + 1); };
+    const cell = e => {
+      const r = g.getBoundingClientRect();
+      return Math.max(1, Math.min(n, Math.floor((e.clientX - r.left) / r.width * n) + 1));
+    };
+    arrow.onpointerdown = e => {
+      if (e.target === del) return;
+      e.preventDefault();
+      arrow.setPointerCapture(e.pointerId);
+      const mode = e.target.className, first = cell(e), a = p.from, b = p.to;
+      arrow.onpointermove = m => {
+        const at = cell(m);
+        let from = a, to = b;
+        if (mode === 'l') from = Math.min(at, b);
+        else if (mode === 'r') to = Math.max(at, a);
+        else {
+          const d = Math.max(1 - a, Math.min(n - b, at - first));
+          from = a + d;
+          to = b + d;
+        }
+        if (free(from, to, n, p)) { p.from = from; p.to = to; place(); }
+      };
+      arrow.onpointerup = arrow.onpointercancel = () => { arrow.onpointermove = null; };
+    };
+    put(arrow, 'auto', 3);
+    put(hint, 'auto', 4);
+    place();
   });
+  $('guide').textContent = shown(n).length ? '矢印はドラッグで移動、両端の○を引っぱると長さが変わります。' : '';
+}
+function addArrow() {
+  const n = [...$('ans').value.trim()].length;
+  if (!n) { $('guide').textContent = '先に答えを入力してください。'; return; }
+  for (const len of [2, 1]) {
+    for (let from = 1; from + len - 1 <= n; from++) {
+      if (free(from, from + len - 1, n)) {
+        parts = shown(n).concat({from, to: from + len - 1, hint: ''});
+        return draw();
+      }
+    }
+  }
+  $('guide').textContent = '矢印を置く場所がありません。';
+}
+function drawMoji() {
+  $('mojiView').textContent = toMoji($('word').value.trim()) || 'タップして答えを入力';
 }
 function setType(t) {
   type = t;
@@ -133,9 +189,10 @@ async function send() {
   if (!q.name || !q.answer) return say('名前と答えを入れてください。');
   if (type === 'maru') {
     q.hint = $('hint').value.trim();
+    const chars = [...q.answer];
     q.length = [...q.answer].length;
-    q.parts = update();
-    if (!q.hint || q.parts.some(p => p.to < p.from || !p.hint)) return say('ヒントと矢印の範囲を確かめてください。');
+    q.parts = parts.filter(p => p.to <= q.length).map(p => ({from: p.from, to: p.to, hint: p.hint.trim(), word: chars.slice(p.from - 1, p.to).join('')}));
+    if (!q.hint || q.parts.some(p => !p.hint)) return say('ヒントをすべて入れてください。');
   } else q.question = toMoji(q.answer);
   if (!db) return say('この画面では応募を保存できません。');
   $('send').disabled = true;
@@ -145,8 +202,9 @@ async function send() {
     await addDoc(collection(db, 'quizzes'), q);
     say('応募しました。');
     for (const id of ['name', 'ans', 'hint', 'word']) $(id).value = '';
-    $('parts').replaceChildren();
-    addPart();
+    parts = [];
+    draw();
+    drawMoji();
   } catch (e) {
     say('送れませんでした。もう一度ためしてください。');
   }
@@ -169,41 +227,88 @@ function render(q) {
   wrap.append(g);
   return wrap;
 }
-async function route() {
-  const admin = location.hash === '#admin';
-  $('make').hidden = admin;
-  $('list').hidden = !admin;
-  document.querySelector('main').className = admin ? 'wide' : '';
-  if (!admin) return;
-  const note = t => $('list').replaceChildren(el('div', 'card', t));
-  if (!db) return note('Firebaseの設定を確認してください。');
-  note('読み込み中…');
+const note = (id, t) => $(id).replaceChildren(el('div', 'card', t));
+function answerButton(q) {
+  const b = el('button', '', '答えを見る');
+  b.onclick = () => { b.textContent = '答え：' + q.answer; };
+  return b;
+}
+function adminCard(d) {
+  const q = d.data(), card = el('div', 'card'), btns = el('div', 'btns');
+  const change = async data => {
+    try {
+      await updateDoc(d.ref, data);
+      showList();
+    } catch (e) {
+      alert('変更できませんでした。Firebaseのルールを確認してください。');
+    }
+  };
+  const button = (text, on, data) => {
+    const b = el('button', on ? 'on' : '', text);
+    b.onclick = () => change(data);
+    btns.append(b);
+  };
+  btns.append(answerButton(q));
+  button('採用', q.status === 'ok', {status: 'ok'});
+  button('不採用', q.status === 'no', {status: 'no'});
+  if (q.used) button('出題済み→未出題に戻す', false, {used: false});
+  card.append(el('b', '', q.name + 'さんの問題'), render(q), btns);
+  return card;
+}
+async function showList() {
   try {
     const snap = await getDocs(query(collection(db, 'quizzes'), orderBy('at', 'desc')));
-    const rows = snap.docs.map(d => d.data());
-    if (!rows.length) return note('まだ応募はありません。');
-    $('list').replaceChildren(...rows.map(q => {
-      const card = el('div', 'card'), ans = el('button', '', '答えを見る');
-      ans.onclick = () => { ans.textContent = '答え：' + q.answer; };
-      card.append(el('b', '', q.name + 'さんの問題'), render(q), ans);
-      return card;
-    }));
+    if (snap.empty) return note('list', 'まだ応募はありません。');
+    $('list').replaceChildren(...snap.docs.map(adminCard));
   } catch (e) {
-    note('一覧を読み込めませんでした。');
+    note('list', '一覧を読み込めませんでした。');
   }
+}
+function showStart() {
+  const card = el('div', 'card'), b = el('button', '', 'スタート');
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const snap = await getDocs(query(collection(db, 'quizzes'), where('status', '==', 'ok')));
+      const rest = snap.docs.filter(d => !d.data().used);
+      if (!rest.length) return note('quiz', '出せる問題がありません。');
+      const d = rest[Math.floor(Math.random() * rest.length)], q = d.data();
+      await updateDoc(d.ref, {used: true});
+      const shownCard = el('div', 'card');
+      shownCard.append(el('b', '', q.name + 'さんの問題'), render(q), answerButton(q));
+      $('quiz').replaceChildren(shownCard);
+    } catch (e) {
+      note('quiz', '問題を出せませんでした。通信とルールを確認してください。');
+    }
+  };
+  card.append(b);
+  $('quiz').replaceChildren(card);
+}
+function route() {
+  const page = location.hash === '#admin' ? 'list' : location.hash === '#quiz' ? 'quiz' : 'make';
+  for (const id of ['make', 'list', 'quiz']) $(id).hidden = id !== page;
+  document.querySelector('main').className = page === 'make' ? '' : 'wide';
+  if (page === 'make') return;
+  if (!db) return note(page, 'Firebaseの設定を確認してください。');
+  if (page === 'quiz') return showStart();
+  note('list', '読み込み中…');
+  showList();
 }
 $('tMaru').onclick = () => setType('maru');
 $('tMoji').onclick = () => setType('moji');
-$('add').onclick = addPart;
+$('ans').oninput = draw;
+$('addArrow').onclick = addArrow;
+$('word').oninput = drawMoji;
+$('mojiView').onclick = () => $('word').focus();
 $('send').onclick = send;
-$('make').addEventListener('input', update);
 window.addEventListener('hashchange', route);
 try {
   db = getFirestore(initializeApp(firebaseConfig));
 } catch (e) {
   console.error(e);
 }
-addPart();
+draw();
+drawMoji();
 route();
 </script>
 </body>
