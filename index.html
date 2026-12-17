@@ -53,6 +53,10 @@ button.moji{display:block;width:100%;margin-top:12px;min-height:120px;border-sty
 .btns .on{background:var(--accent);border-color:var(--accent);color:var(--on)}
 .maru{container-type:inline-size;display:flex;align-items:center;justify-content:center}
 .maru span{font-size:62cqi;line-height:1;font-weight:bold}
+.arrow.rev:before{order:2}
+.arrow.rev:after{order:1;transform:scaleX(-1)}
+.drag button.del{left:calc(50% + 17px)}
+.drag button.flip{left:calc(50% - 17px)}
 </style>
 </head>
 <body>
@@ -124,10 +128,12 @@ function draw() {
     put(c, i, 2);
   }
   shown(n).forEach(p => {
-    const arrow = el('div', 'arrow drag'), hint = el('textarea'), del = el('button', '', '✕');
+    const arrow = el('div', 'arrow drag' + (p.rev ? ' rev' : '')), hint = el('textarea'), del = el('button', 'del', '✕'), flip = el('button', 'flip', '⇄');
+    flip.setAttribute('aria-label', '矢印の向きを変える');
+    flip.onclick = () => { p.rev = !p.rev; draw(); };
     del.setAttribute('aria-label', 'この矢印を消す');
     del.onclick = () => { parts.splice(parts.indexOf(p), 1); draw(); };
-    arrow.append(el('i', 'l'), el('i', 'r'), del);
+    arrow.append(el('i', 'l'), el('i', 'r'), flip, del);
     hint.rows = 3;
     hint.maxLength = 30;
     hint.value = p.hint;
@@ -139,7 +145,7 @@ function draw() {
       return Math.max(1, Math.min(n, Math.floor((e.clientX - r.left) / r.width * n) + 1));
     };
     arrow.onpointerdown = e => {
-      if (e.target === del) return;
+      if (e.target.tagName === 'BUTTON') return;
       e.preventDefault();
       arrow.setPointerCapture(e.pointerId);
       const mode = e.target.className, first = cell(e), a = p.from, b = p.to;
@@ -161,7 +167,7 @@ function draw() {
     put(hint, 'auto', 4);
     place();
   });
-  $('guide').textContent = shown(n).length ? '矢印はドラッグで移動、両端の○を引っぱると長さが変わります。' : '';
+  $('guide').textContent = shown(n).length ? '矢印はドラッグで移動、両端の○を引っぱると長さ、⇄で向きが変わります。' : '';
 }
 function addArrow() {
   const n = [...$('ans').value.trim()].length;
@@ -194,7 +200,7 @@ async function send() {
     q.hint = $('hint').value.trim();
     const chars = [...q.answer];
     q.length = [...q.answer].length;
-    q.parts = parts.filter(p => p.to <= q.length).map(p => ({from: p.from, to: p.to, hint: p.hint.trim(), word: chars.slice(p.from - 1, p.to).join('')}));
+    q.parts = parts.filter(p => p.to <= q.length).map(p => ({from: p.from, to: p.to, hint: p.hint.trim(), rev: !!p.rev, word: (p.rev ? chars.slice(p.from - 1, p.to).reverse() : chars.slice(p.from - 1, p.to)).join('')}));
     if (!q.hint || q.parts.some(p => !p.hint)) return say('ヒントをすべて入れてください。');
   } else q.question = toMoji(q.answer);
   if (!db) return say('この画面では応募を保存できません。');
@@ -224,7 +230,7 @@ function render(q) {
   for (let i = 0; i < n; i++) put(el('div', 'maru'), i + 1, 3);
   q.parts.forEach(p => {
     const col = p.from + ' / ' + (p.to + 1);
-    put(el('div', 'arrow'), col, 4);
+    put(el('div', p.rev ? 'arrow rev' : 'arrow'), col, 4);
     put(el('div', '', p.hint), col, 5);
   });
   wrap.append(g);
